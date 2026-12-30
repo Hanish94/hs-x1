@@ -1,16 +1,17 @@
 /* ============================================================================
-   DESK DECK  v1.0            by Hanish Singh
+   HS-X1 (Desk Deck)          by Hanish Singh
    ESP32 + 2.8" ILI9341 (240x320) + XPT2046 resistive touch
 
-   Files in this sketch folder:
+   Files in this folder:
      DeskDeck.ino  hardware, Wi-Fi, weather and the link to the PC (this file)
      ui.h          every screen, the touch buttons and the auto switch
+     update.h      software update over Wi-Fi
+     version.h     the version number and the note for each release
+     sha256.h      checks that an update arrived undamaged
      fonts.h       smooth fonts (auto-generated)
 
-   Libraries to install (Arduino IDE > Library Manager):
-     LovyanGFX (lovyan03) | XPT2046_Touchscreen (Paul Stoffregen) | ArduinoJson 7 (Benoit Blanchon)
-   Board package: "esp32 by Espressif Systems", version 3.x
-   Board: ESP32 Dev Module      Partition Scheme: Huge APP (3MB No OTA/1MB SPIFFS)
+   GitHub builds this for you after every change. The build settings (board, memory
+   layout, library versions) are in .github/workflows/build.yml.
 
    There is no Wi-Fi name, password or city to edit. You set them on the deck.
    ============================================================================ */
@@ -201,6 +202,7 @@ static bool getJson(const String& url, JsonDocument& d) {
   } else { WiFiClient c; if (http.begin(c, url)) { code = http.GET(); if (code == 200) { String s = http.getString(); ok = !deserializeJson(d, s); } http.end(); } }
   return ok;
 }
+#include "update.h"
 static int rnd(float f) { return (int)lroundf(f); }
 static int weekday(int y, int m, int d) { static const int t[] = { 0,3,2,5,0,3,5,1,4,6,2,4 }; if (m < 3) y--; return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7; }
 static bool fetchWeather() {
@@ -268,6 +270,7 @@ static void netTask(void*) {
     if (jobWeather) { jobWeather = false; nextWx = 0; }
     if (up && !portalUp && (!nextWx || (int32_t)(t - nextWx) >= 0)) { bool ok = fetchWeather(); nextWx = millis() + (ok ? 15UL : 1UL) * 60000UL; if (!nextWx) nextWx = 1; }
     if (up && !portalUp && !cfg.places && !tzKnown && (!nextTz || (int32_t)(t - nextTz) >= 0)) { fetchCity(false); nextTz = millis() + 60000; }
+    updateLoop(up && !portalUp);
     vTaskDelay(pdMS_TO_TICKS(portalUp ? 4 : 12));
   }
 }
@@ -402,13 +405,13 @@ void setup() {
   lcd.init(); lcd.setRotation(SCREEN_ROTATION); lcd.setSwapBytes(true); lcd.fillScreen(0);
   SPI.begin(PIN_SCLK, PIN_MISO, PIN_MOSI, PIN_T_CS); ts.begin();
   now_ = millis(); page = cfg.autoSwitch ? P_DESK : P_HOME; lastTouch = now_;
-  xTaskCreatePinnedToCore(netTask, "net", 14 * 1024, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(netTask, "net", 16 * 1024, nullptr, 1, nullptr, 0);
   if (!cfg.nets) go(P_WIFI_ADD);                                       // first start: straight to the QR code
   bootScreen();                                                         // your name, then the normal screen
 }
 
 void loop() {
-  now_ = millis(); updateClock(); linkLoop();
+  now_ = millis(); updateClock(); linkLoop(); updateKeep();
   bool down = ts.touched(); int x = 0, y = 0; float rx = 0, ry = 0;
   if (down) {
     TS_Point p = ts.getPoint(); rx = p.y; ry = p.x;

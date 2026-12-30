@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "fonts.h"
+#include "version.h"
 
 // ---------------------------------------------------------------- shared data
 #define NA (-32768)            // "this PC does not report that value"
@@ -60,6 +61,13 @@ static Place guess;                      // city found from the internet connect
 static char pairCode[8] = "", pairName[24] = "";
 static uint32_t pcLast = 0;              // millis() of last PC data, 0 = never
 
+// software update, written by update.h
+enum { U_IDLE, U_CHECK, U_LATEST, U_READY, U_LOAD, U_DONE, U_FAIL };
+static volatile int upState = U_IDLE, upPct = 0;
+static int  upSize = 0;
+static char upNew[12] = "", upNote[96] = "";
+static const char* volatile upMsg = "";
+
 // jobs DeskDeck.ino must provide
 void hookSave();
 void hookWifiPortal(bool on);
@@ -71,6 +79,8 @@ void hookWeatherNow();
 void hookRestart();
 void hookFactoryReset();
 void hookPairCancel();
+void hookUpdateCheck();
+void hookUpdateInstall();
 
 // ---------------------------------------------------------------- colours
 typedef uint16_t col_t;
@@ -152,10 +162,10 @@ static void disc(float cx, float cy, float r, col_t c, int alpha = 255) {
     }
 }
 static void ring(float cx, float cy, float r, float wd, col_t c) {
-  cy += offY;
-  if (offBand((int)(cy - r - 2), (int)(cy + r + 2))) return;
-  for (int j = (int)(cy - r - 2); j <= (int)(cy + r + 2); j++)
-    for (int i = (int)(cx - r - 2); i <= (int)(cx + r + 2); i++) {
+  cy += offY; const float e = r + wd * 0.5f + 1.5f;
+  if (offBand((int)(cy - e), (int)(cy + e))) return;
+  for (int j = (int)(cy - e); j <= (int)(cy + e); j++)
+    for (int i = (int)(cx - e); i <= (int)(cx + e); i++) {
       float dx = i + 0.5f - cx, dy = j + 0.5f - cy;
       px(i, j, c, cov(wd * 0.5f - fabsf(sqrtf(dx * dx + dy * dy) - r) + 0.5f));
     }
@@ -332,8 +342,8 @@ static void drawQR(int cx, int y, const char* s) {
 
 // ---------------------------------------------------------------- navigation
 enum Page { P_HOME, P_SENSORS, P_CPU, P_GPU, P_RAM, P_DESK, P_WEATHER, P_SETTINGS, P_WIFI, P_WIFI_ADD, P_WIFI_SAVED, P_BRIGHT, P_AUTO, P_NIGHT,
-            P_THEME, P_LOC, P_LOC_SAVED, P_LOC_ADD, P_LOC_GUESS, P_MAINT, P_CALIB, P_PAIR };
-enum Act { A_NONE, A_GO, A_BACK, A_TAB, A_PEAK, A_MAINT, A_TOGGLE, A_STEP, A_THEME, A_NET, A_NETDEL, A_PLACE, A_PLACEDEL, A_DETECT, A_GUESS_OK, A_RESTART, A_RESET, A_SWALLOW };
+            P_THEME, P_LOC, P_LOC_SAVED, P_LOC_ADD, P_LOC_GUESS, P_MAINT, P_CALIB, P_PAIR, P_UPDATE };
+enum Act { A_NONE, A_GO, A_BACK, A_TAB, A_PEAK, A_MAINT, A_TOGGLE, A_STEP, A_THEME, A_NET, A_NETDEL, A_PLACE, A_PLACEDEL, A_DETECT, A_GUESS_OK, A_RESTART, A_RESET, A_SWALLOW, A_UPCHECK, A_UPGO };
 struct Zone { int16_t x, y, w, h; uint8_t act; int16_t arg; };
 static Zone zones[24]; static int zoneN = 0;
 static Page page = P_DESK, pageBefore = P_DESK;
@@ -364,7 +374,7 @@ static Page parentOf(Page p) {
   switch (p) {
     case P_CPU: case P_GPU: case P_RAM: return P_SENSORS;
     case P_WEATHER: return P_DESK;
-    case P_WIFI: case P_BRIGHT: case P_AUTO: case P_NIGHT: case P_THEME: case P_LOC: case P_MAINT: return P_SETTINGS;
+    case P_WIFI: case P_BRIGHT: case P_AUTO: case P_NIGHT: case P_THEME: case P_LOC: case P_MAINT: case P_UPDATE: return P_SETTINGS;
     case P_WIFI_ADD: case P_WIFI_SAVED: return P_WIFI;
     case P_LOC_SAVED: case P_LOC_ADD: case P_LOC_GUESS: return P_LOC;
     case P_CALIB: return P_MAINT;
@@ -434,6 +444,7 @@ static void toggleRow(const char* s, bool on, int arg) {
 static void stepper(int y, const char* s, const char* v, int id) {
   txt(14, y + 16, s, F13, cWHT); button(88, y, 38, 32, "-", F16, A_STEP, id * 2); txt(161, y + 16, v, F14, th->cool, M_); button(196, y, 38, 32, "+", F16, A_STEP, id * 2 + 1);
 }
+static void updateIcon(int x, int y, col_t c) { line(x, y - 11, x, y + 3, 2.6f, c); line(x - 6, y - 3, x, y + 3, 2.6f, c); line(x + 6, y - 3, x, y + 3, 2.6f, c); line(x - 10, y + 10, x + 10, y + 10, 2.6f, c); }
 static void sun(int x, int y, float r) { disc(x, y, r, cYEL); for (int a = 0; a < 8; a++) { float t = a * 0.785398f, c = cosf(t), s = sinf(t); line(x + c * r * 1.45f, y + s * r * 1.45f, x + c * r * 1.9f, y + s * r * 1.9f, 1.8f, cYEL); } }
 static void moonIcon(int x, int y, float r, col_t c, col_t bg) { disc(x, y, r, c); disc(x + r * .55f, y - r * .3f, r * .9f, bg); }
 static void cloud(int x, int y, col_t c) { disc(x - 7, y + 1, 6, c); disc(x, y - 4, 8, c); disc(x + 8, y + 1, 6, c); box(x - 13, y, 27, 7, 3, c, 0, 0); }
@@ -519,7 +530,7 @@ static void scrHome() {
   txtFit(14, 249, cfg.places ? cfg.pl[cfg.place].name : "Set your city", F12, th->soft, 104);
   if (wx.ok) { wxIcon(146, 214, wx.code, wx.day, false); snprintf(b, 12, "%d\xC2\xB0", wx.temp); txt(225, 213, b, F28, wxCol(wx.temp), R_); txt(224, 242, wxWord(wx.code), F12, cWHT, R_); }
   offY = slideIn(2);
-  card(272, 44, 4, 232, true, hot(A_GO, P_SETTINGS)); zone(4, 270, 232, 50, A_GO, P_SETTINGS); gear(76, 294, 8, th->line); txt(94, 294, "SETTINGS", F14, cWHT);
+  card(272, 44, 4, 232, true, hot(A_GO, P_SETTINGS)); zone(4, 270, 232, 50, A_GO, P_SETTINGS); gear(76, 294, 8, th->line); txt(94, 294, "SETTINGS", F14, cWHT); if (upState == U_READY) disc(222, 294, 5, cGRN);
   offY = 0;
 }
 static void scrSensors() {
@@ -669,13 +680,36 @@ static void scrSettings() {
   strcpy(v[2], cfg.autoSwitch ? "ON" : "OFF"); hourText(a, cfg.nightStart); hourText(b, cfg.nightEnd); if (cfg.nightOn) snprintf(v[3], 34, "%s - %s", a, b); else strcpy(v[3], "OFF"); strcpy(v[4], th->name); snprintf(v[5], 34, "%s", cfg.places ? cfg.pl[cfg.place].name : "Set up");
   static const char* N[6] = { "WI-FI","BRIGHTNESS","AUTO SWITCH","NIGHT MODE","THEME","LOCATION" }; static const uint8_t G[6] = { P_WIFI, P_BRIGHT, P_AUTO, P_NIGHT, P_THEME, P_LOC };
   for (int i = 0; i < 6; i++) {
-    int x = 4 + (i % 2) * 118, y = 35 + (i / 2) * 94, cx = x + 57, cy = y + 25; card(y, 90, x, 114, true, hot(A_GO, G[i])); zone(x, y, 114, 92, A_GO, G[i]); col_t c = th->line;
+    int x = 4 + (i % 2) * 118, y = 34 + (i / 2) * 74, cx = x + 57, cy = y + 19; card(y, 70, x, 114, true, hot(A_GO, G[i])); zone(x, y, 114, 73, A_GO, G[i]); col_t c = th->line;
     if (i == 0) wifiIcon(cx, cy + 7, c); if (i == 1) sun(cx, cy, 6);
     if (i == 2) { line(cx - 12, cy - 5, cx + 8, cy - 5, 2.4f, c); tri(cx + 13, cy - 5, cx + 5, cy - 11, cx + 5, cy + 1, c); line(cx + 12, cy + 6, cx - 8, cy + 6, 2.4f, c); tri(cx - 13, cy + 6, cx - 5, cy, cx - 5, cy + 12, c); }
     if (i == 3) moonIcon(cx, cy, 10, C565(200,210,225), th->card); if (i == 4) { disc(cx - 15, cy, 6, C565(0,214,240)); disc(cx, cy, 6, C565(255,90,200)); disc(cx + 15, cy, 6, C565(220,224,230)); }
     if (i == 5) { disc(cx, cy - 3, 8, cRED); tri(cx - 7, cy, cx + 7, cy, cx, cy + 12, cRED); disc(cx, cy - 3, 3, th->card); }
-    txt(cx, y + 53, N[i], F12, th->title, M_); txtFit(cx, y + 72, v[i], F12, i == 2 && cfg.autoSwitch ? cGRN : cWHT, 104, M_);
+    txt(cx, y + 41, N[i], F12, th->title, M_); txtFit(cx, y + 58, v[i], F12, i == 2 && cfg.autoSwitch ? cGRN : cWHT, 104, M_);
   }
+  bool r = upState == U_READY; card(256, 60, 4, 232, true, hot(A_GO, P_UPDATE)); zone(4, 256, 232, 64, A_GO, P_UPDATE); updateIcon(32, 286, r ? cGRN : th->line);
+  txt(58, 275, "SOFTWARE UPDATE", F12, th->title); char u[32]; snprintf(u, 32, r ? "Version %s is ready" : "Version %s", r ? upNew : FW_VERSION); txt(58, 296, u, F12, r ? cGRN : cWHT); chev(222, 286, th->line);
+}
+static void updateScreen() {
+  char b[40]; bool busy = upState == U_LOAD || upState == U_DONE;
+  if (busy) { txt(120, 15, "SOFTWARE UPDATE", F13, th->title, M_); rect(0, 30, 240, 1, cDIM); } else navBar("UPDATE", 0, 0);      // no way out while it installs
+  if (upState == U_CHECK) { for (int i = 0; i < 3; i++) ring(120, 130, 14 + ((now_ / 16 + i * 16) % 48), 1.8f, th->line); updateIcon(120, 130, cWHT); txt(120, 216, "Asking GitHub..", F14, cWHT, M_); return; }
+  if (upState == U_READY) {
+    card(38, 150); txt(120, 58, "NEW VERSION", F11, th->title, M_); txt(120, 86, upNew, F28, cGRN, M_); snprintf(b, 40, "You have %s  \xC2\xB7  %d.%d MB", FW_VERSION, upSize / 1000000, upSize % 1000000 / 100000); txt(120, 114, b, F11, cGRY, M_);
+    const char* p = upNote; for (int l = 0; l < 3 && *p; l++) {             // short note, wrapped at the spaces
+      int n = 0, cut = 0; for (; p[n] && n < 39; n++) { b[n] = p[n]; b[n + 1] = 0; if (textW(b, F12) > 212) break; if (!p[n + 1] || p[n + 1] == ' ') cut = n + 1; }
+      if (!cut) cut = n ? n : 1; memcpy(b, p, cut); b[cut] = 0; txt(120, 136 + l * 17, b, F12, cWHT, M_); p += cut; while (*p == ' ') p++;
+    }
+    button(6, 198, 228, 56, "UPDATE NOW", F16, A_UPGO, 0, cGRN); button(6, 264, 228, 46, "LATER", F14, A_BACK); return;
+  }
+  if (upState == U_LOAD) {
+    snprintf(b, 40, "Installing %s", upNew); txt(120, 76, b, F16, cWHT, M_); snprintf(b, 40, "%d", (int)upPct); int w = textW(b, F58), x = 120 - (w + 28) / 2; txt(x, 132, b, F58, th->cool); txt(x + w + 6, 145, "%", F20, th->cool); bar(20, 186, 200, 14, upPct, th->cool);
+    snprintf(b, 40, "%d of %d KB", (int)((int64_t)upSize * upPct / 100000), upSize / 1000); txt(120, 218, b, F12, cGRY, M_); txt(120, 268, "Keep the power connected", F13, cYEL, M_); return;
+  }
+  if (upState == U_DONE) { ring(120, 126, 44, 6, cGRN); line(100, 127, 114, 142, 6, cGRN); line(114, 142, 142, 110, 6, cGRN); txt(120, 204, "Installed", F20, cWHT, M_); txt(120, 232, "Restarting..", F13, th->soft, M_); return; }
+  card(38, 108); txt(120, 58, "INSTALLED VERSION", F11, th->title, M_); txt(120, 90, FW_VERSION, F28, cWHT, M_);
+  if (upState == U_LATEST) txt(120, 124, "You have the latest version", F12, cGRN, M_); else if (upState == U_FAIL) txtFit(120, 124, upMsg, F12, cORG, 216, M_); else txt(120, 124, "Checked once a day", F12, cGRY, M_);
+  button(6, 158, 228, 56, upState == U_FAIL ? "TRY AGAIN" : "CHECK NOW", F16, A_UPCHECK); txt(120, 242, "Your Wi-Fi, city and settings", F12, cGRY, M_); txt(120, 260, "stay as they are", F12, cGRY, M_);
 }
 static void scrWifi() {
   char b[40]; navBar("WI-FI", 0, 0); card(38, 76); wifiIcon(32, 82, wifiUp ? cGRN : cOFF, wifiUp ? wifiRssi : -40);
@@ -736,7 +770,7 @@ static void drawPage() {
     case P_DESK: scrDesk(); break; case P_WEATHER: scrWeather(); break; case P_SETTINGS: scrSettings(); break; case P_WIFI: scrWifi(); break; case P_WIFI_ADD: scrQr(true); break;
     case P_WIFI_SAVED: navBar("SAVED WI-FI", 0, 0); listRows(cfg.nets, true); break; case P_BRIGHT: scrBright(); break; case P_AUTO: scrAuto(); break; case P_NIGHT: scrNight(); break;
     case P_THEME: scrTheme(); break; case P_LOC: scrLoc(); break; case P_LOC_SAVED: navBar("SAVED PLACES", 0, 0); listRows(cfg.places, false); break; case P_LOC_ADD: scrQr(false); break;
-    case P_LOC_GUESS: scrGuess(); break; case P_MAINT: scrMaint(); break; case P_CALIB: scrCalib(); break; case P_PAIR: scrPair(); break;
+    case P_LOC_GUESS: scrGuess(); break; case P_MAINT: scrMaint(); break; case P_CALIB: scrCalib(); break; case P_PAIR: scrPair(); break; case P_UPDATE: updateScreen(); break;
   }
 }
 static void drawBand(int i) { bandY = i * BAND_H; memset(band, 0, sizeof(band)); drawPage(); }
@@ -817,6 +851,8 @@ static void doAct(int act, int arg) {
     case A_PLACEDEL: for (int i = arg; i + 1 < cfg.places; i++) cfg.pl[i] = cfg.pl[i + 1]; if (cfg.places) cfg.places--; if (cfg.place > arg || cfg.place >= cfg.places) cfg.place = cfg.place ? cfg.place - 1 : 0; askDelete = -1; wx.ok = false; hookSave(); hookWeatherNow(); break;
     case A_DETECT: cityState = 1; hookCityDetect(); go(P_LOC_GUESS); break;
     case A_GUESS_OK: addPlace(guess); go(P_LOC); break;
+    case A_UPCHECK: hookUpdateCheck(); break;
+    case A_UPGO: hookUpdateInstall(); break;
     case A_RESTART: hookRestart(); break;
     case A_RESET: if (askReset) hookFactoryReset(); else askReset = true; break;
     default: break;
@@ -875,7 +911,7 @@ static bool uiTick(uint32_t t) {
   float k = 1 - expf(-dt * 7);
   aCu += ((pcOn && pc.cu != NA ? pc.cu : 0) - aCu) * k; aGu += ((pcOn && pc.gu != NA ? pc.gu : 0) - aGu) * k; aRu += ((pcOn && pc.ru != NA && pc.rt > 0 ? 100.f * pc.ru / pc.rt : 0) - aRu) * k;
   if (clk.ok && clk.m != lastMin) { lastMin = clk.m; dirty = true; }
-  bool live = page == P_HOME || page == P_SENSORS || page == P_CPU || page == P_GPU || page == P_RAM || page == P_WIFI_ADD || page == P_LOC_ADD || page == P_LOC_GUESS;
+  bool live = page == P_HOME || page == P_SENSORS || page == P_CPU || page == P_GPU || page == P_RAM || page == P_WIFI_ADD || page == P_LOC_ADD || page == P_LOC_GUESS || (page == P_UPDATE && (upState == U_CHECK || upState == U_LOAD));
   uint32_t gap = live ? 45 : 500;
   if (!dirty && t - lastDraw < gap) return false;
   dirty = false; lastDraw = t; return true;
