@@ -122,6 +122,17 @@ Fork the repo, then set **Settings > Pages > Source** to **GitHub Actions**. Eve
 - **Cheap Yellow Display owners:** a version for the ESP32-2432S028R is the next idea. [Open an issue](https://github.com/Hanish94/hs-x1/issues) if you can test it.
 - Bug reports, photos of your build and ideas are welcome.
 
+## Support this project
+
+HS-X1 is free and always will be. If it helped you, you can buy me a chai ☕
+
+| UPI (India) | PayPal |
+|:---:|:---:|
+| <img src="docs/upi-qr.png" width="220" alt="UPI QR code"> | <img src="docs/paypal-qr.png" width="220" alt="PayPal QR code"> |
+| Scan with any UPI app | Scan with your phone camera |
+
+A ⭐ on this repo helps too!
+
 ## Licence and credits
 
 Designed and built by **Hanish Singh**.
