@@ -1,0 +1,79 @@
+# Builds DeskDeck.exe and puts it on the Releases page, every time the PC app changes.
+name: Build PC app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "DeskDeck_PC/**"
+      - ".github/workflows/pc-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pc-app
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Get the project files
+        uses: actions/checkout@v7
+
+      - name: Get Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Build DeskDeck.exe
+        run: |
+          python DeskDeck_PC/build_exe.py --public
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Check that it starts
+        run: |
+          $result = Join-Path $env:RUNNER_TEMP "selftest.json"
+          $app = Start-Process -FilePath "DeskDeck_PC/DeskDeck.exe" -ArgumentList "--selftest `"$result`"" -PassThru
+          if (-not $app.WaitForExit(180000)) { $app.Kill(); throw "The app did not finish its test" }
+          if (-not (Test-Path $result)) { throw "The app did not start" }
+          Get-Content $result
+          $r = Get-Content $result -Raw | ConvertFrom-Json
+          if ($r.error) { throw "The app has a problem: $($r.error)" }
+          if ($r.why -match "No module named|Could not load|pythonnet") { throw "The sensor library is missing: $($r.why)" }
+
+      - name: Put it on the Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $m = Select-String -Path "DeskDeck_PC/desk_deck.py" -Pattern "PC app\s+v(\d+\.\d+(\.\d+)?)" | Select-Object -First 1
+          if (-not $m) { throw "No version number found in desk_deck.py" }
+          $v = $m.Matches[0].Groups[1].Value
+          $tag = "pc-v$v"
+          $exe = "DeskDeck_PC/DeskDeck.exe"
+          $lic = "DeskDeck_PC/DeskDeck_licences.txt"
+          if (-not (Test-Path $lic)) { throw "The licence file is missing" }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          @(
+            "Windows 10/11 app that sends your PC readings to the HS-X1. Download **DeskDeck.exe** and run it."
+            ""
+            "It is not signed, so Windows may warn you. GitHub built this file from the code in this repository."
+            ""
+            "MIT licence. The parts inside have their own licences: see **DeskDeck_licences.txt**. If you share the EXE, share that file too."
+            ""
+            "SHA-256: ``$hash``"
+          ) | Set-Content notes.md
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exe $lic --clobber
+            if ($LASTEXITCODE -eq 0) { gh release edit $tag --notes-file notes.md }
+          } else {
+            gh release create $tag $exe $lic --title "PC app $v" --notes-file notes.md --target $env:GITHUB_SHA --latest
+          }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
