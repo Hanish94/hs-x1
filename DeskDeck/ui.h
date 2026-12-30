@@ -348,6 +348,7 @@ struct Zone { int16_t x, y, w, h; uint8_t act; int16_t arg; };
 static Zone zones[24]; static int zoneN = 0;
 static Page page = P_DESK, pageBefore = P_DESK;
 static uint32_t now_ = 0, enterAt = 0, lastTouch = 0, wakeUntil = 0;
+static bool pcOld = false;                // the PC is there, but its latest reading is late
 static bool dirty = true, pcOn = false, lossDone = true, pageChanged = false;
 static int graphTab = 0, askDelete = -1; static bool askReset = false;
 static int pressAct = 0, pressArg = 0; static bool pressing = false;
@@ -428,7 +429,7 @@ static void topBar(bool homeBtn, int clkA = 255) {
   if (clkA > 0) txt(6, 15, b, F12, mix(cBLK, cfg.theme == 0 ? cORG : th->title, clkA));
   if (homeBtn) { box(88, 3, 63, 24, 7, hot(A_GO, P_HOME) ? th->line : C565(30,38,46), th->line, 1.2f); txt(119, 15, "HOME", F11, cWHT, M_); zone(70, 0, 100, 32, A_GO, P_HOME); }
   txt(191, 15, "PC", F11, pcOn ? cWHT : cGRY, R_);
-  if (pcOn) disc(200, 15, 4, cGRN); else ring(200, 15, 3.6f, 1.4f, cGRY);
+  if (pcOn) disc(200, 15, 4, pcOld || now_ - pcLast > 3000 ? cORG : cGRN);      // amber: showing the last values else ring(200, 15, 3.6f, 1.4f, cGRY);
   wifiIcon(223, 20, wifiUp ? cGRN : cOFF, wifiUp ? wifiRssi : -40);
 }
 static void navBar(const char* title, const char* next, int nextPage, const char* back = "BACK") {
@@ -922,8 +923,9 @@ static void pcClear() { memset(&pc, 0, sizeof(pc)); pc.cu = pc.ct = pc.cc = pc.c
 // ---------------------------------------------------------------- called on every loop; true = redraw needed
 static bool uiTick(uint32_t t) {
   static uint32_t prev = 0, lastDraw = 0; static int lastMin = -1; float dt = clampf((t - prev) / 1000.f, 0, .2f); prev = t; now_ = t;
-  if (pcOn && t - pcLast > 5000) { pcOn = false; dirty = true; }
-  if (!pcOn && !lossDone && t - pcLast > (uint32_t)cfg.waitSec * 1000) {        // PC has gone quiet
+  if (pcOn && t - pcLast > (uint32_t)clampi(cfg.waitSec, 5, 10) * 1000) { pcOn = pcOld = false; dirty = true; }      // keep the last values through a short gap
+  int quiet = page == P_HOME ? (cfg.waitSec > 15 ? cfg.waitSec : 15) : cfg.waitSec;      // Home first shows its own layout without a PC
+  if (!pcOn && !lossDone && t - pcLast > (uint32_t)quiet * 1000) {        // PC has gone quiet
     lossDone = true; if (cfg.autoSwitch && (page == P_HOME || page == P_SENSORS || page == P_CPU || page == P_GPU || page == P_RAM)) go(P_DESK);
   }
   if (page == P_HOME && cfg.autoSwitch && t - lastTouch > 15000) go(pcOn ? P_SENSORS : P_DESK);

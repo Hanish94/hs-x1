@@ -330,7 +330,7 @@ static void handleLine(int via, char* line) {
     if (d["cpk"].is<int>()) pc.cpk = d["cpk"];
     if (d["gpk"].is<int>()) pc.gpk = d["gpk"];
     JsonArray c = d["co"]; int n = 0; for (int v : c) { if (n >= MAX_CORES) break; pc.core[n++] = (uint8_t)clampi(v, 0, 100); } pc.cores = n;
-    uiPcSample(); return;
+    pcOld = (d["old"] | 0) >= 3; uiPcSample(); return;
   }
   if (!strcmp(t, "x")) {
     int n = 0; for (JsonArray a : d["app"].as<JsonArray>()) { if (n >= 3) break; copyStr(pc.app[n], sizeof(pc.app[n]), a[0] | ""); pc.appMB[n] = a[1] | 0; n++; } pc.apps = n;
