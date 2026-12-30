@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hanish Singh. SPDX-License-Identifier: MIT
 // ============================================================================
 //  DESK DECK - ui.h
 //  Everything you see and touch: drawing, screens, navigation, auto switch.
@@ -683,7 +684,8 @@ static void scrDesk() {
   for (int d = 1; d <= n; d++) { int k = first + d - 1, cx = 27 + (k % 7) * 31, cy = (int)(y + 43 + (k / 7) * rh); if (d == clk.mday) box(cx - 11, cy - 7, 22, 15, 5, cRED, 0, 0); snprintf(b, 8, "%d", d); txt(cx, cy, b, F11, cWHT, M_); }
 }
 static void scrWeather() {
-  char b[16]; navBar("WEATHER", 0, 0); wxCard(34, 62, false); int y = 100; card(y, 104); txt(12, y + 12, "NEXT 24 HOURS", F10, th->title);
+  char b[16]; navBar("WEATHER", 0, 0); wxCard(34, 62, false); int y = 100; card(y, 104); txt(12, y + 12, "NEXT 24 HOURS", F10, th->title); txt(228, y + 12, "Open-Meteo.com", F10, cGRY, R_);      // credit asked for by the weather licence, please keep it
+ 
   if (!wx.ok) { txt(120, y + 54, "Waiting for the forecast", F12, cGRY, M_); card(208, 108); return; }
   int lo = 999, hi = -999, n = 0; for (int i = 0; i < 7; i++) if (i * 4 < wx.hours) { int v = wx.hourly[i * 4]; if (v < lo) lo = v; if (v > hi) hi = v; n++; }
   if (hi - lo < 4) hi = lo + 4;

@@ -36,4 +36,5 @@ cat > site/manifest.json <<JSON
   ]
 }
 JSON
+bash web/notices.sh || echo "::warning::The licence page was not made"
 echo "HS-X1 $VERSION is ready: $SIZE bytes"

@@ -12,25 +12,28 @@ h1{font-size:44px;line-height:1.1;margin:0;color:#ffe296}
 .v{color:#9dbdb0;margin:6px 0 32px}
 ol{padding-left:22px}li{margin:8px 0}
 button{background:#ffc446;color:#1c1400;border:0;border-radius:8px;padding:14px 28px;font:600 18px "Segoe UI",system-ui,sans-serif;cursor:pointer;margin:16px 0}
-.n{color:#9dbdb0}
+.n{color:#9dbdb0}a{color:#ffc446}
+.w{border-left:4px solid #ffc446;padding:4px 0 4px 16px;margin:0 0 24px}
 </style>
 </head>
 <body>
 <main>
 <h1>HS-X1</h1>
 <p class="v">Version @VERSION@, designed &amp; built by Hanish Singh</p>
+<p class="w"><b>Check your board first.</b> This firmware is for a separate ESP32 and a 2.8" ILI9341 touch display, wired <a href="https://github.com/Hanish94/hs-x1#wiring">as shown here</a>. It does not work on the all-in-one "Cheap Yellow Display" board.</p>
 <ol>
-<li>Quit Desk Deck from the Windows system tray.</li>
+<li>Already have an HS-X1? Quit Desk Deck from the Windows system tray.</li>
 <li>Connect the deck to this PC with a USB cable.</li>
 <li>Click Install and choose the deck's COM port.</li>
-<li>If it asks about erasing, leave the box unticked to keep your Wi-Fi and settings.</li>
+<li>If it asks about erasing: tick the box for a new board. Leave it unticked on an HS-X1 to keep your Wi-Fi and settings.</li>
 </ol>
 <esp-web-install-button manifest="manifest.json">
 <button slot="activate">Install</button>
 <p slot="unsupported">Please open this page in Chrome or Edge on a computer.</p>
 <p slot="not-allowed">Please open this page with https:// at the start.</p>
 </esp-web-install-button>
-<p class="n">This page is for the first install, or to rescue a deck that will not start.</p>
+<p class="n">This page is for the first install, or to rescue a deck that will not start. After that, the deck updates itself over Wi-Fi.</p>
+<p class="n"><a href="https://github.com/Hanish94/hs-x1">Guide, PC app and source code on GitHub</a> &middot; <a href="licences.txt">Licences</a></p>
 </main>
 </body>
 </html>

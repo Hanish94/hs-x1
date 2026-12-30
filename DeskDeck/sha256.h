@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hanish Singh. SPDX-License-Identifier: MIT
 // Small SHA-256, used to check that a downloaded update arrived complete and unchanged.
 #pragma once
 #include <stdint.h>

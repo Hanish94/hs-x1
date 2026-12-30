@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hanish Singh. SPDX-License-Identifier: MIT
 /* ============================================================================
    HS-X1 (Desk Deck)          by Hanish Singh
    ESP32 + 2.8" ILI9341 (240x320) + XPT2046 resistive touch

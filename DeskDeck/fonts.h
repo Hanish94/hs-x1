@@ -1,5 +1,5 @@
 // Desk Deck fonts: smooth (4-bit) glyphs made from DejaVu Sans Condensed Bold.
-// DejaVu fonts are free to use and embed (Bitstream Vera / DejaVu licence).
+// Bitstream Vera / DejaVu licence: free to use and embed. Full text: licenses/DejaVu.txt
 // Auto-generated. You do not need to edit this file.
 #pragma once
 #include <stdint.h>

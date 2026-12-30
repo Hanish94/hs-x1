@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hanish Singh. SPDX-License-Identifier: MIT
 // ============================================================================
 //  HS-X1 - update.h
 //  Software update over Wi-Fi. Runs in the network task, so the screen keeps moving.
