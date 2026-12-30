@@ -101,7 +101,7 @@ static const Theme* th = &THEMES[0];
 #define BAND_H 40
 static uint16_t band[SCR_W * BAND_H];
 static int bandY = 0;
-static int offY = 0;                      // used for slide-in animation
+static int offY = 0;                      // moves everything drawn next, up or down
 
 static inline col_t mix(col_t bg, col_t fg, int a) {   // a = 0..255
   if (a >= 255) return fg;
@@ -352,6 +352,9 @@ static bool dirty = true, pcOn = false, lossDone = true, pageChanged = false;
 static int graphTab = 0, askDelete = -1; static bool askReset = false;
 static int pressAct = 0, pressArg = 0; static bool pressing = false;
 static float aCu = 0, aGu = 0, aRu = 0;                         // animated meters
+static float aPw = -1;                                          // whole-PC power estimate in watts, -1 = not known
+static float homeP = 1;                                         // Home layout: 0 = PC on, 1 = PC off, between = changing
+static bool uiFade = false;                                     // true while a new page is fading in
 static int pkCt = NA, pkCp = NA, pkGt = NA, pkGp = NA;          // peaks
 static int16_t hist[6][HIST_N]; static int histN = 0; static uint32_t histAt = 0;   // cpu t,p,l  gpu t,p,l
 struct Pulse { uint32_t t[PULSE_N]; int16_t v[PULSE_N]; int n; };
@@ -420,9 +423,9 @@ static void wifiIcon(int x, int y, col_t c, int rssi = -40) {
 }
 static void clockText(char* b, int h, int m, bool ap) { int q = h % 12; if (!q) q = 12; snprintf(b, 12, ap ? "%d:%02d %s" : "%d:%02d", q, m, h < 12 ? "AM" : "PM"); }
 static void hourText(char* b, int h) { int q = h % 12; if (!q) q = 12; snprintf(b, 8, "%d %s", q, h < 12 ? "AM" : "PM"); }
-static void topBar(bool homeBtn) {
+static void topBar(bool homeBtn, int clkA = 255) {
   char b[24]; if (clk.ok) clockText(b, clk.h, clk.m, true); else strcpy(b, "--:--");
-  txt(6, 15, b, F12, cfg.theme == 0 ? cORG : th->title);
+  if (clkA > 0) txt(6, 15, b, F12, mix(cBLK, cfg.theme == 0 ? cORG : th->title, clkA));
   if (homeBtn) { box(88, 3, 63, 24, 7, hot(A_GO, P_HOME) ? th->line : C565(30,38,46), th->line, 1.2f); txt(119, 15, "HOME", F11, cWHT, M_); zone(70, 0, 100, 32, A_GO, P_HOME); }
   txt(191, 15, "PC", F11, pcOn ? cWHT : cGRY, R_);
   if (pcOn) disc(200, 15, 4, cGRN); else ring(200, 15, 3.6f, 1.4f, cGRY);
@@ -504,34 +507,50 @@ static void pulse(int x, int y, int w, int h, const Pulse& p, int peak, col_t c,
 }
 
 // ---------------------------------------------------------------- screens
-static int slideIn(int i) { float t = clampf((now_ - enterAt - i * 60.f) / 260.f, 0, 1); t = 1 - (1 - t) * (1 - t); return (int)((1 - t) * 26); }
+static float ease(float t) { t = clampf(t, 0, 1); return t * t * (3 - 2 * t); }
+static void dimRows(int y0, int y1, int a) {                    // fade rows already drawn; a = 0 black .. 255 unchanged
+  if (a >= 255) return;
+  int j0 = clampi(y0, bandY, bandY + BAND_H), j1 = clampi(y1, bandY, bandY + BAND_H);
+  for (int j = j0; j < j1; j++) { uint16_t* p = band + (j - bandY) * SCR_W; for (int i = 0; i < SCR_W; i++) if (p[i]) p[i] = mix(cBLK, p[i], a); }
+}
 
+// PC on: Sensors above Desk Mode. PC off: Desk Mode grows over the Sensors area.
+// homeP runs 0..1 in three steps: Sensors fades, the Desk Mode edge glides, the big clock fades in.
 static void scrHome() {
-  char b[48]; topBar(false);
-  offY = slideIn(0);
-  card(34, 130, 4, 232, pcOn, hot(A_GO, P_SENSORS)); zone(4, 34, 232, 130, A_GO, P_SENSORS);
-  txt(14, 48, "SENSORS", F13, pcOn ? th->title : cGRY); chev(224, 48, pcOn ? th->line : cGRY);
-  meter(66, 88, aCu, pc.cu, F14); meter(174, 88, aGu, pc.gu, F14);
-  if (pcOn) {
-    txt(38, 122, "CPU", F11, cWHT); txt(145, 122, "GPU", F11, cWHT);
-    if (pc.ct != NA) { snprintf(b, 12, "%d\xC2\xB0", pc.ct); txt(95, 122, b, F13, tmpCol(pc.ct), R_); }
-    if (pc.gt != NA) { snprintf(b, 12, "%d\xC2\xB0", pc.gt); txt(203, 122, b, F13, tmpCol(pc.gt), R_); }
-    bool g = pc.gp != NA; int w = g ? pc.gp : pc.cp;               // no GPU power? show CPU power
-    pulse(14, 131, 168, 27, g ? puG : puC, g ? pc.gpk : pc.cpk, th->p2, g ? pc.gu : pc.cu);
-    if (w != NA) { snprintf(b, 12, "%d W", w); txt(227, 147, b, F12, th->p2, R_); }
-  } else { txt(120, 127, pcLast ? "PC is sleeping" : "Waiting for a PC", F13, cWHT, M_); rect(14, 152, 212, 1, cGRY); }
-  offY = slideIn(1);
-  card(168, 100, 4, 232, true, hot(A_GO, P_DESK)); zone(4, 168, 232, 100, A_GO, P_DESK);
-  txt(14, 182, "DESK MODE", F13, th->title); chev(224, 182, th->line);
   static const char* WD[7] = { "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday" };
   static const char* MO[12] = { "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec" };
+  char b[48]; int sA = (int)(255 * ease(1 - homeP / .22f)), cA = (int)(255 * ease((homeP - .78f) / .22f));
+  int top = 168 - (int)(134 * ease((homeP - .2f) / .6f) + .5f);
+  topBar(false, 255 - cA);
+  if (sA > 0) {
+    card(34, 130, 4, 232, pcOn, hot(A_GO, P_SENSORS));
+    txt(14, 48, "SENSORS", F13, pcOn ? th->title : cGRY); chev(224, 48, pcOn ? th->line : cGRY);
+    meter(66, 88, aCu, pc.cu, F14); meter(174, 88, aGu, pc.gu, F14);
+    txt(38, 122, "CPU", F11, cWHT); txt(145, 122, "GPU", F11, cWHT);
+    if (pcOn) {
+      if (pc.ct != NA) { snprintf(b, 12, "%d\xC2\xB0", pc.ct); txt(95, 122, b, F13, tmpCol(pc.ct), R_); }
+      if (pc.gt != NA) { snprintf(b, 12, "%d\xC2\xB0", pc.gt); txt(203, 122, b, F13, tmpCol(pc.gt), R_); }
+      bool g = pc.gp != NA; int w = g ? pc.gp : pc.cp;             // no GPU power? show CPU power
+      pulse(14, 131, 168, 27, g ? puG : puC, g ? pc.gpk : pc.cpk, th->p2, g ? pc.gu : pc.cu);
+      if (w != NA) { snprintf(b, 12, "%d W", w); txt(227, 147, b, F12, th->p2, R_); }
+    }
+    dimRows(32, 167, sA);
+  }
+  if (pcOn) { zone(4, 34, 232, 130, A_GO, P_SENSORS); zone(4, 168, 232, 100, A_GO, P_DESK); } else zone(4, 34, 232, 234, A_GO, P_DESK);
+  bool lit = hot(A_GO, P_DESK); col_t bg = lit ? th->btn : th->card;
+  card(top, 268 - top, 4, 232, true, lit); txt(14, top + 14, "DESK MODE", F13, th->title); chev(224, top + 14, th->line);
+  if (cA > 0) {
+    if (clk.ok) { clockText(b, clk.h, clk.m, false); int w = textW(b, F58), x = 120 - (w + 34) / 2; txt(x, 93, b, F58, mix(bg, cWHT, cA)); txt(x + w + 8, 107, clk.h < 12 ? "AM" : "PM", F20, mix(bg, th->cool, cA)); }
+    else txt(120, 93, "--:--", F58, mix(bg, cGRY, cA), M_);
+    if (wx.ok && wx.days) for (int i = 0; i < wx.days; i++) { int x = 46 + i * 74; snprintf(b, 8, "%.3s", WD[wx.dDay[i] % 7]); txt(x, 140, b, F11, mix(bg, cGRY, cA), M_); snprintf(b, 24, "%d\xC2\xB0 / %d\xC2\xB0", wx.dMax[i], wx.dMin[i]); txt(x, 158, b, F13, mix(bg, cWHT, cA), M_); }
+    else txt(120, 150, !cfg.places ? "Set your city for a forecast" : wifiUp ? "Loading the forecast.." : "No Wi-Fi", F12, mix(bg, cGRY, cA), M_);
+    rect(14, 180, 212, 1, mix(bg, cGRY, cA * 2 / 3));
+  }
   if (clk.ok) { txt(14, 203, WD[clk.wday], F16, cWHT); snprintf(b, 32, "%d %s %d", clk.mday, MO[clk.mon], clk.year); txt(14, 224, b, F12, th->soft); }
   else txt(14, 206, "Setting the clock..", F12, cGRY);
   txtFit(14, 249, cfg.places ? cfg.pl[cfg.place].name : "Set your city", F12, th->soft, 104);
   if (wx.ok) { wxIcon(146, 214, wx.code, wx.day, false); snprintf(b, 12, "%d\xC2\xB0", wx.temp); txt(225, 213, b, F28, wxCol(wx.temp), R_); txt(224, 242, wxWord(wx.code), F12, cWHT, R_); }
-  offY = slideIn(2);
   card(272, 44, 4, 232, true, hot(A_GO, P_SETTINGS)); zone(4, 270, 232, 50, A_GO, P_SETTINGS); gear(76, 294, 8, th->line); txt(94, 294, "SETTINGS", F14, cWHT); if (upState == U_READY) disc(222, 294, 5, cGRN);
-  offY = 0;
 }
 static void scrSensors() {
   char b[48], g[24]; col_t c; topBar(true);
@@ -553,11 +572,14 @@ static void scrSensors() {
   if (pcOn && pc.vu != NA && pc.vt > 0) { gb(g, pc.vu); snprintf(b, 40, "VRAM %s/%d GB", g, (pc.vt + 512) / 1024); txt(78, ly, b, F11, th->soft); int p = (int)((int64_t)pc.vu * 100 / pc.vt); snprintf(b, 8, "%d%%", p); txt(228, ly, b, F11, useCol(p), R_); ly += 14; }
   pulse(78, ly - 6, 102, y + 99 - (ly - 6), puG, pc.gpk, th->p2, pc.gu);
   if (pcOn && pc.gp != NA) { snprintf(b, 12, "%d W", pc.gp); txt(228, y + 88, b, F13, th->p2, R_); }
-  y = 244; card(y, 72, 4, 232, true, hot(A_GO, P_RAM)); zone(4, y, 232, 76, A_GO, P_RAM);
-  txtFit(12, y + 12, pc.ram[0] ? pc.ram : "Memory", F11, th->title, 204); chev(226, y + 12, th->line);
-  bool r = pcOn && pc.ru != NA && pc.rt > 0; bar(14, y + 25, 168, 13, r ? aRu : 0, useCol((int)aRu)); pctText(b, aRu, r); txt(228, y + 31, b, F14, r ? useCol((int)aRu) : cGRY, R_);
-  if (r) { gb(b, pc.ru); gb(g, pc.rt); char l[32]; snprintf(l, 32, "%s / %s GB", b, g); txt(14, y + 55, l, F12, cWHT); } else txt(14, y + 55, "-- / -- GB", F12, cGRY);
-  if (pcOn && pc.fps != NA && pc.fps > 0) { snprintf(b, 12, "FPS %d", pc.fps); txt(228, y + 55, b, F14, cGRN, R_); }
+  y = 244; card(y, 72, 4, 114, true, hot(A_GO, P_RAM)); zone(4, y, 114, 76, A_GO, P_RAM);              // left half: memory
+  txt(12, y + 12, "RAM", F11, th->title); chev(108, y + 12, th->line);
+  bool r = pcOn && pc.ru != NA && pc.rt > 0; pctText(b, aRu, r); txt(12, y + 31, b, F20, r ? useCol((int)aRu) : cGRY); bar(12, y + 44, 98, 8, r ? aRu : 0, useCol((int)aRu));
+  if (r) { gb(b, pc.ru); gb(g, pc.rt); char l[32]; snprintf(l, 32, "%s / %s GB", b, g); txtFit(12, y + 62, l, F11, cWHT, 100); } else txt(12, y + 62, "-- / -- GB", F11, cGRY);
+  card(y, 72, 122, 114); txt(130, y + 12, "PC POWER", F11, th->title);                                 // right half: whole-PC power estimate and FPS
+  bool w = pcOn && aPw >= 0; if (w) snprintf(b, 16, "~%d W", (int)(aPw / 5 + .5f) * 5); else strcpy(b, "-- W"); txt(130, y + 31, b, F20, w ? th->p2 : cGRY);
+  rect(130, y + 45, 98, 1, cDIM); bool f = pcOn && pc.fps != NA && pc.fps > 0; if (f) snprintf(b, 12, "%d", pc.fps); else strcpy(b, "--");
+  txt(130, y + 58, "FPS", F11, cGRY); txt(228, y + 58, b, F14, f ? cGRN : cGRY, R_);
 }
 static void graphCard(int y, int base, col_t c) {
   static const char* TB[3] = { "TEMP", "POWER", "LOAD" }; char b[12]; card(y, 112);
@@ -891,7 +913,8 @@ static void uiPcSample() {
   bool first = !pcOn; pcLast = now_ ? now_ : 1; pcOn = true; lossDone = false;
   pulseAdd(puC, pc.cp != NA ? pc.cp : pc.cu); pulseAdd(puG, pc.gp != NA ? pc.gp : pc.gu);      // no power sensor? use load
   if (pc.ct != NA && pc.ct > pkCt) pkCt = pc.ct; if (pc.cp != NA && pc.cp > pkCp) pkCp = pc.cp; if (pc.gt != NA && pc.gt > pkGt) pkGt = pc.gt; if (pc.gp != NA && pc.gp > pkGp) pkGp = pc.gp;
-  if (first) { dirty = true; if (cfg.autoSwitch && (page == P_HOME || page == P_DESK || page == P_WEATHER)) go(P_SENSORS); }
+  if (first) { dirty = true; if (page == P_HOME) lastTouch = now_;                        // let Home change its layout first; it moves on to Sensors by itself later
+    else if (cfg.autoSwitch && (page == P_DESK || page == P_WEATHER)) go(P_SENSORS); }
 }
 static void uiNewPc() { pkCt = pkCp = pkGt = pkGp = NA; histN = 0; puC.n = puG.n = 0; pc.apps = pc.drives = 0; }
 static void pcClear() { memset(&pc, 0, sizeof(pc)); pc.cu = pc.ct = pc.cc = pc.cp = pc.cf = pc.gu = pc.gt = pc.gc = pc.gp = pc.gf = pc.gh = pc.gm = pc.gmc = pc.vu = pc.vt = pc.ru = pc.rt = pc.fps = NA; pc.cpk = 90; pc.gpk = 150; }
@@ -908,11 +931,16 @@ static bool uiTick(uint32_t t) {
   if (t - histAt >= 2000) { histAt = t;
     if (pcOn || histN) { if (histN == HIST_N) { for (int k = 0; k < 6; k++) memmove(hist[k], hist[k] + 1, (HIST_N - 1) * sizeof(int16_t)); histN--; }
       int v[6] = { pc.ct, pc.cp, pc.cu, pc.gt, pc.gp, pc.gu }; for (int k = 0; k < 6; k++) hist[k][histN] = (int16_t)(pcOn ? v[k] : NA); histN++; } }
-  float k = 1 - expf(-dt * 7);
+  float hT = pcOn ? 0.f : 1.f;                                                  // Home layout: 0.6 s from one to the other
+  if (page != P_HOME) homeP = hT; else if (!uiFade) homeP = hT > homeP ? fminf(hT, homeP + dt / .6f) : fmaxf(hT, homeP - dt / .6f);
+  bool moving = page == P_HOME && homeP != hT;
+  if (pcOn && pc.cp != NA && pc.gp != NA) { float w = (pc.cp + pc.gp + 50) / .88f; if (aPw < 0) aPw = w; else aPw += (w - aPw) * (1 - expf(-dt * 1.5f)); } else aPw = -1;   // CPU + GPU + about 50 W for the rest, power supply about 88% efficient
+  float k = uiFade || (page == P_HOME && homeP > .22f) ? 0 : 1 - expf(-dt * 7);    // meters start once they can be seen
   aCu += ((pcOn && pc.cu != NA ? pc.cu : 0) - aCu) * k; aGu += ((pcOn && pc.gu != NA ? pc.gu : 0) - aGu) * k; aRu += ((pcOn && pc.ru != NA && pc.rt > 0 ? 100.f * pc.ru / pc.rt : 0) - aRu) * k;
   if (clk.ok && clk.m != lastMin) { lastMin = clk.m; dirty = true; }
   bool live = page == P_HOME || page == P_SENSORS || page == P_CPU || page == P_GPU || page == P_RAM || page == P_WIFI_ADD || page == P_LOC_ADD || page == P_LOC_GUESS || (page == P_UPDATE && (upState == U_CHECK || upState == U_LOAD));
-  uint32_t gap = live ? 45 : 500;
+  uint32_t gap = moving || (live && t - enterAt < 900) ? 16 : live ? 45 : 500;   // more frames while something is sweeping
+  if (uiFade && !pageChanged) return false;                                      // keep the picture still while the light comes up
   if (!dirty && t - lastDraw < gap) return false;
   dirty = false; lastDraw = t; return true;
 }

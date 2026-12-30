@@ -419,9 +419,13 @@ void loop() {
   }
   uiTouch(down, x, y, rx, ry);
   bool draw = uiTick(now_); int target = dutyFor(uiBrightness());
-  if (pageChanged) { pageChanged = false; for (int k = 5; k >= 1; k--) { blWrite((int)(blNow * k / 6)); delay(6); } blNow = blNow / 6; draw = true; }      // quick fade between pages
-  if (draw) drawScreen();
-  blNow += (target - blNow) * 0.22f; if (fabsf(target - blNow) < 0.6f) blNow = target;
+  static uint32_t fadeAt = 0;                                           // one identical fade for every page
+  if (pageChanged) { pageChanged = false; float b0 = blNow; for (int k = 5; k >= 0; k--) { blWrite((int)(b0 * k / 6)); delay(7); } blNow = b0 / 6; draw = uiFade = true; }
+  if (draw) { drawScreen(); if (uiFade) fadeAt = millis(); }
+  if (uiFade) {                                                         // light comes back in 0.15 s, by the clock and not by the page
+    float f = (millis() - fadeAt) / 150.f; if (f >= 1) { f = 1; uiFade = false; }
+    blNow = target * f * (2 - f);
+  } else { blNow += (target - blNow) * 0.22f; if (fabsf(target - blNow) < 0.6f) blNow = target; }
   blWrite((int)(blNow + .5f));
-  delay(draw ? 1 : 8);
+  delay(uiFade ? 4 : draw ? 1 : 8);
 }
