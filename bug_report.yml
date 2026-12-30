@@ -1,0 +1,43 @@
+name: Report a problem
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please remove private details first, such as your PC name, Wi-Fi name, network addresses and city.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: What did you expect, and what did you see? A photo helps.
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: ESP32 board and display
+      placeholder: ESP32-WROOM-32 dev board, 2.8" ILI9341 with XPT2046
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Deck and PC app versions
+      placeholder: Deck 1.2.2, PC app 2.1
+    validations:
+      required: true
+  - type: dropdown
+    id: link
+    attributes:
+      label: How is the deck connected?
+      options: [USB, Wi-Fi, Both have the problem, No PC connected]
+  - type: input
+    id: pc
+    attributes:
+      label: CPU and graphics card
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The last lines of %APPDATA%\DeskDeck\log.txt
+      render: text
